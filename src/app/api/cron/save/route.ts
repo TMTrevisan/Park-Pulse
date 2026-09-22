@@ -1,13 +1,16 @@
 import { NextResponse } from "next/server";
 import { fetchAndSaveSnapshot } from "@/lib/data-service";
 import { logger } from "@/lib/logger";
+import { isCronAuthorized } from "@/lib/cron-auth";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
-    const authHeader = request.headers.get("authorization");
-    if (authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
-        logger.warn('cron:save', 'Unauthorized cron execution attempt', { headers: Object.fromEntries(request.headers) });
+    if (!isCronAuthorized(request)) {
+        logger.warn('cron:save', 'Unauthorized cron execution attempt', {
+            method: request.method,
+            pathname: new URL(request.url).pathname,
+        });
         return new Response("Unauthorized", { status: 401 });
     }
 
