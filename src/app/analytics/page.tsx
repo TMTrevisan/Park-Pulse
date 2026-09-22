@@ -1,3 +1,4 @@
+import type { TimelinePoint } from '@/lib/types';
 import { PARKS } from "@/lib/parks";
 import { getHistory } from "@/lib/data-service";
 import AnalyticsDashboard from "./AnalyticsDashboard";
@@ -9,7 +10,7 @@ export default async function AnalyticsPage() {
     const history = await getHistory();
 
     const timelineData = history.map(snap => {
-        const pointData: Record<string, any> = { time: snap.timestamp };
+        const pointData: TimelinePoint = { time: snap.timestamp };
 
         snap.parks.forEach(park => {
             if (park.liveData) {

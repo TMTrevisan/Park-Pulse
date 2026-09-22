@@ -1,4 +1,5 @@
 import { RIDE_COORDS } from './src/lib/ride-coords';
+import type { ParkLiveData, Ride } from './src/lib/types';
 import * as fs from 'fs';
 
 async function main() {
@@ -17,13 +18,13 @@ async function main() {
         return;
     }
 
-    waitTimes.current.parks.forEach((park: any) => {
+    waitTimes.current.parks.forEach((park: ParkLiveData) => {
         if (RIDE_COORDS[park.id]) {
             newCoords[park.id] = RIDE_COORDS[park.id];
         }
 
         if (park.liveData) {
-            park.liveData.forEach((ride: any) => {
+            park.liveData.forEach((ride: Ride) => {
                 const match = nameToCoords.get(ride.name.toLowerCase());
                 if (match) {
                     newCoords[ride.id] = match;

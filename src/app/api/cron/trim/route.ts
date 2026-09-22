@@ -12,7 +12,7 @@ export async function GET(request: Request) {
     try {
         const result = await trimHistory();
         return NextResponse.json({ success: true, result });
-    } catch (error: any) {
-        return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+    } catch (error: unknown) {
+        return NextResponse.json({ success: false, error: error instanceof Error ? error.message : String(error) }, { status: 500 });
     }
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import type { TimelinePoint } from '@/lib/types';
 import { useState, useMemo } from "react";
 import Link from "next/link";
 import { ChevronLeft, Search, X, Activity } from "lucide-react";
@@ -8,7 +9,7 @@ import { ComparativeTimeline } from "@/components/analytics/ComparativeTimeline"
 import { cn } from "@/lib/utils";
 
 interface AnalyticsDashboardProps {
-    data: any[];
+    data: TimelinePoint[];
     ridesMeta: Record<string, { name: string, parkId: string }>;
 }
 

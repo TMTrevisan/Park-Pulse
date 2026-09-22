@@ -18,8 +18,8 @@ export async function GET(request: Request) {
         const resultDLR = await fetchAndSaveSnapshot('DLR');
         const resultWDW = await fetchAndSaveSnapshot('WDW');
         return NextResponse.json({ success: true, DLR: resultDLR, WDW: resultWDW });
-    } catch (error: any) {
+    } catch (error: unknown) {
         logger.error('cron:save', 'Cron execution failed', error);
-        return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+        return NextResponse.json({ success: false, error: error instanceof Error ? error.message : String(error) }, { status: 500 });
     }
 }

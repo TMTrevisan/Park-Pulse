@@ -1,5 +1,6 @@
 "use client";
 
+import type { FeatureCollection, LineString } from 'geojson';
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import Map, { Marker, Popup, NavigationControl, FullscreenControl, GeolocateControl, MapRef, Source, Layer } from 'react-map-gl/mapbox';
 import 'mapbox-gl/dist/mapbox-gl.css';
@@ -10,8 +11,14 @@ import { clsx } from 'clsx';
 import RIDE_COORDS_DATA from '@/lib/ride-coords.json';
 import { ResortId, LAND_CENTROIDS, PARKS } from '@/lib/parks';
 
-const rawCoords = (RIDE_COORDS_DATA as any).default || RIDE_COORDS_DATA;
-const RIDE_COORDS: Record<string, any> = rawCoords;
+type RideCoordinates = Record<string, { lat: number; lng: number; name: string }>;
+const rawCoords = (RIDE_COORDS_DATA as { default?: RideCoordinates }).default || RIDE_COORDS_DATA;
+const RIDE_COORDS: RideCoordinates = rawCoords;
+
+// Mapbox accepts route features without properties.
+type RouteGeoJSON = Omit<FeatureCollection<LineString>, "features"> & {
+  features: Omit<FeatureCollection<LineString>["features"][number], "properties">[];
+};
 
 interface MapOverlayProps {
   rides: Ride[];
@@ -47,7 +54,7 @@ export default function MapOverlay({ rides, selectedParkId, resort, activeLand }
 
   const { itinerary } = useItinerary(resort);
 
-  const [routeGeoJSON, setRouteGeoJSON] = useState<any>(null);
+  const [routeGeoJSON, setRouteGeoJSON] = useState<RouteGeoJSON | null>(null);
 
   useEffect(() => {
     if (itinerary.length < 2) {
@@ -60,7 +67,7 @@ export default function MapOverlay({ rides, selectedParkId, resort, activeLand }
       const coords = RIDE_COORDS[item.rideId];
       if (!coords) return null;
       return [coords.lng, coords.lat];
-    }).filter(Boolean);
+    }).filter((coordinate): coordinate is number[] => Boolean(coordinate));
     
     if (coordinates.length < 2) {
       setRouteGeoJSON(null);
@@ -68,7 +75,7 @@ export default function MapOverlay({ rides, selectedParkId, resort, activeLand }
     }
     
     // Fallback straight lines
-    const fallbackGeoJSON = {
+    const fallbackGeoJSON: RouteGeoJSON = {
       type: 'FeatureCollection',
       features: [
         {
@@ -83,7 +90,7 @@ export default function MapOverlay({ rides, selectedParkId, resort, activeLand }
     setRouteGeoJSON(fallbackGeoJSON);
 
     if (MAPBOX_TOKEN && coordinates.length <= 25) {
-      const coordsString = coordinates.map((c: any) => `${c[0]},${c[1]}`).join(';');
+      const coordsString = coordinates.map((c) => `${c[0]},${c[1]}`).join(';');
       fetch(`https://api.mapbox.com/directions/v5/mapbox/walking/${coordsString}?geometries=geojson&access_token=${MAPBOX_TOKEN}`)
         .then(res => res.json())
         .then(data => {
@@ -252,7 +259,7 @@ export default function MapOverlay({ rides, selectedParkId, resort, activeLand }
         )}
 
         {routeGeoJSON && showRoute && (
-          <Source id="itinerary-route" type="geojson" data={routeGeoJSON as any}>
+          <Source id="itinerary-route" type="geojson" data={routeGeoJSON as FeatureCollection<LineString>}>
             <Layer
               id="route-line"
               type="line"

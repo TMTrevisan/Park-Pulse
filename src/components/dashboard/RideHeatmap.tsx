@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useEffect } from 'react';
+import { useMemo, useReducer, useEffect } from 'react';
 import { WaitTimeSnapshot } from '@/lib/types';
 import { format, eachDayOfInterval, subDays } from 'date-fns';
 import { cn } from '@/lib/utils';
@@ -13,8 +13,8 @@ interface RideHeatmapProps {
 }
 
 export function RideHeatmap({ rideId, history, resort = 'DLR' }: RideHeatmapProps) {
-    const [mounted, setMounted] = useState(false);
-    useEffect(() => setMounted(true), []);
+    const [mounted, markMounted] = useReducer(() => true, false);
+    useEffect(() => markMounted(), []);
 
     const tz = resort === 'WDW' ? 'America/New_York' : 'America/Los_Angeles';
 
@@ -71,7 +71,7 @@ export function RideHeatmap({ rideId, history, resort = 'DLR' }: RideHeatmapProp
         });
 
         return processed;
-    }, [rideId, history, days, hours]);
+    }, [rideId, history, days, hours, tz]);
 
     const getColor = (wait: number | null) => {
         if (wait === null) return "bg-gray-100 dark:bg-zinc-800";

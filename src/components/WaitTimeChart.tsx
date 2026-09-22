@@ -32,7 +32,7 @@ export function WaitTimeChart({ rideId, ride, history, resort = 'DLR' }: WaitTim
     const currentOperatingDay = getOperatingDay(now, tz);
 
     // 1. Process History Data
-    let processedHistory = history.map((snapshot) => {
+    const processedHistory = history.map((snapshot) => {
         let waitTime = null;
         for (const park of snapshot.parks) {
             const found = park.liveData.find((r) => r.id === rideId);

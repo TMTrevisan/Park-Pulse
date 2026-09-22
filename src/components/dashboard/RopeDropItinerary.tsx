@@ -6,7 +6,7 @@ import { useItinerary, ItineraryItem } from "@/hooks/useItinerary";
 import { ResortId, getLand } from "@/lib/parks";
 import { Search, Plus, GripVertical, Check, Trash2, Clock, Route as RouteIcon, MapPin, PersonStanding, Play, Trash, Save, FolderOpen } from "lucide-react";
 import { cn, getWaitTimeDelta, calculateDistance, estimateWalkTimeMinutes } from "@/lib/utils";
-import rideCoords from "@/lib/ride-coords.json";
+import rideCoordsData from "@/lib/ride-coords.json";
 
 import {
     DndContext,
@@ -25,6 +25,8 @@ import {
     useSortable,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+
+const rideCoords: Record<string, { lat: number; lng: number; name: string }> = rideCoordsData;
 
 const getWaitColorText = (minutes: number) => {
     if (minutes <= 15) return 'text-emerald-600 dark:text-emerald-400';
@@ -271,7 +273,7 @@ export function RopeDropItinerary({ rides, resort }: { rides: Ride[], resort: Re
             presetNames = ["Avatar Flight of Passage", "Expedition Everest - Legend of the Forbidden Mountain", "Kilimanjaro Safaris"];
         }
         
-        const newItems: any[] = [];
+        const newItems: ItineraryItem[] = [];
         presetNames.forEach(name => {
             const ride = rides.find(r => r.name === name);
             if (ride) {
@@ -366,90 +368,97 @@ export function RopeDropItinerary({ rides, resort }: { rides: Ride[], resort: Re
 
     // Timeline Math Engine
     const firstIncompleteIndex = itinerary.findIndex(i => !i.completed);
-    let runningTimeMs = simulationStartTime || currentTime;
-    let previousRideId: string | null = null;
+    const augmentedItems = (() => {
+        let runningTimeMs = simulationStartTime || currentTime;
+        let previousRideId: string | null = null;
     
-    const augmentedItems = itinerary.map((item, index) => {
-        if (item.rideId === 'custom-break') {
-            const duration = item.customDuration || 0;
-            const arrivalTimeMs = runningTimeMs;
-            const departureTimeMs = arrivalTimeMs + (duration * 60000);
-            runningTimeMs = departureTimeMs;
-            return {
-                ...item,
-                walkTimeMins: 0,
-                arrivalTimeMs,
-                expectedWaitMins: duration,
-                departureTimeMs,
-                isForecast: false,
-                liveWaitMins: 0
-            };
-        }
-
-        const ride = rides.find(r => r.id === item.rideId);
-        
-        // If live mode and completed, don't project future times. Just show it happened.
-        if (!simulationStartTime && item.completed) {
-            previousRideId = item.rideId;
-            return { ...item, walkTimeMins: 0, arrivalTimeMs: item.completedAt, expectedWaitMins: undefined, departureTimeMs: item.completedAt };
-        }
-
-        // Reset running time to NOW if we hit the first incomplete item in Live Mode
-        if (!simulationStartTime && index === firstIncompleteIndex) {
-            runningTimeMs = currentTime;
-        }
-
-        let walkTimeMins = 0;
-        if (previousRideId && ride) {
-            const prevCoords = (rideCoords as any)[previousRideId];
-            const currCoords = (rideCoords as any)[ride.id];
-            if (prevCoords && currCoords) {
-                const dist = calculateDistance(prevCoords.lat, prevCoords.lng, currCoords.lat, currCoords.lng);
-                walkTimeMins = estimateWalkTimeMinutes(dist);
+        const items = [];
+        for (const [index, item] of itinerary.entries()) {
+            if (item.rideId === 'custom-break') {
+                const duration = item.customDuration || 0;
+                const arrivalTimeMs = runningTimeMs;
+                const departureTimeMs = arrivalTimeMs + (duration * 60000);
+                runningTimeMs = departureTimeMs;
+                items.push({
+                    ...item,
+                    walkTimeMins: 0,
+                    arrivalTimeMs,
+                    expectedWaitMins: duration,
+                    departureTimeMs,
+                    isForecast: false,
+                    liveWaitMins: 0
+                });
+                continue;
             }
-        }
-        
-        const arrivalTimeMs = runningTimeMs + (walkTimeMins * 60000);
-        
-        // Wait time calculation
-        let expectedWaitMins = 15;
-        let isForecast = false;
-        let liveWaitMins = ride?.queue?.STANDBY?.waitTime ?? 0;
 
-        if (ride) {
+            const ride = rides.find(r => r.id === item.rideId);
+        
+            // If live mode and completed, don't project future times. Just show it happened.
+            if (!simulationStartTime && item.completed) {
+                previousRideId = item.rideId;
+                items.push({ ...item, walkTimeMins: 0, arrivalTimeMs: item.completedAt, expectedWaitMins: undefined, departureTimeMs: item.completedAt });
+                continue;
+            }
+
+            // Reset running time to NOW if we hit the first incomplete item in Live Mode
             if (!simulationStartTime && index === firstIncompleteIndex) {
-                expectedWaitMins = liveWaitMins;
-            } else if (ride.forecast) {
-                const arrivalHour = new Date(arrivalTimeMs).getHours();
-                const forecastMatch = ride.forecast.find(f => new Date(f.time).getHours() === arrivalHour);
-                if (forecastMatch) {
-                    expectedWaitMins = forecastMatch.waitTime;
-                    isForecast = true;
+                runningTimeMs = currentTime;
+            }
+
+            let walkTimeMins = 0;
+            if (previousRideId && ride) {
+                const prevCoords = rideCoords[previousRideId];
+                const currCoords = rideCoords[ride.id];
+                if (prevCoords && currCoords) {
+                    const dist = calculateDistance(prevCoords.lat, prevCoords.lng, currCoords.lat, currCoords.lng);
+                    walkTimeMins = estimateWalkTimeMinutes(dist);
+                }
+            }
+        
+            const arrivalTimeMs = runningTimeMs + (walkTimeMins * 60000);
+        
+            // Wait time calculation
+            let expectedWaitMins = 15;
+            let isForecast = false;
+            const liveWaitMins = ride?.queue?.STANDBY?.waitTime ?? 0;
+
+            if (ride) {
+                if (!simulationStartTime && index === firstIncompleteIndex) {
+                    expectedWaitMins = liveWaitMins;
+                } else if (ride.forecast) {
+                    const arrivalHour = new Date(arrivalTimeMs).getHours();
+                    const forecastMatch = ride.forecast.find(f => new Date(f.time).getHours() === arrivalHour);
+                    if (forecastMatch) {
+                        expectedWaitMins = forecastMatch.waitTime;
+                        isForecast = true;
+                    } else {
+                        expectedWaitMins = liveWaitMins;
+                    }
                 } else {
                     expectedWaitMins = liveWaitMins;
                 }
-            } else {
-                expectedWaitMins = liveWaitMins;
             }
+        
+            const rideDurationMins = 5;
+            const departureTimeMs = arrivalTimeMs + (expectedWaitMins * 60000) + (rideDurationMins * 60000);
+        
+            runningTimeMs = departureTimeMs;
+            previousRideId = item.rideId;
+        
+            items.push({
+                ...item,
+                walkTimeMins,
+                arrivalTimeMs,
+                expectedWaitMins,
+                departureTimeMs,
+                isForecast,
+                liveWaitMins,
+                status: ride?.status
+            });
         }
-        
-        const rideDurationMins = 5; 
-        const departureTimeMs = arrivalTimeMs + (expectedWaitMins * 60000) + (rideDurationMins * 60000);
-        
-        runningTimeMs = departureTimeMs;
-        previousRideId = item.rideId;
-        
-        return {
-            ...item,
-            walkTimeMins,
-            arrivalTimeMs,
-            expectedWaitMins,
-            departureTimeMs,
-            isForecast,
-            liveWaitMins,
-            status: ride?.status
-        };
-    });
+        return items;
+
+    })();
 
     const totalWait = augmentedItems.reduce((acc, item) => acc + (!item.completed && item.rideId !== 'custom-break' ? (item.expectedWaitMins || 0) : 0), 0);
     const totalWalk = augmentedItems.reduce((acc, item) => acc + (!item.completed ? (item.walkTimeMins || 0) : 0), 0);

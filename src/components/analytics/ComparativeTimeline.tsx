@@ -1,11 +1,12 @@
 "use client";
 
+import type { TimelinePoint } from '@/lib/types';
 import { useMemo } from 'react';
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Legend } from 'recharts';
 import { Clock, Activity, TrendingUp, TrendingDown } from 'lucide-react';
 
 interface ComparativeTimelineProps {
-    data: any[];
+    data: TimelinePoint[];
     ridesMeta: Record<string, { name: string, parkId: string }>;
     selectedRides: string[];
     colors: string[];
@@ -27,7 +28,7 @@ export function ComparativeTimeline({ data, ridesMeta, selectedRides, colors }: 
         const results: Record<string, { avg: number, max: number, min: number }> = {};
         
         selectedRides.forEach(rideId => {
-            const validWaits = data.map(d => d[rideId]).filter(w => w !== null && w !== undefined && w > 0);
+            const validWaits = data.map(d => d[rideId] as number | null | undefined).filter((w): w is number => w !== null && w !== undefined && w > 0);
             if (validWaits.length === 0) {
                 results[rideId] = { avg: 0, max: 0, min: 0 };
                 return;

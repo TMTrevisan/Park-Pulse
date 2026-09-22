@@ -1,12 +1,30 @@
 import { describe, it, expect } from 'vitest';
+import type { Ride } from '@/lib/types';
 import { RIDE_METADATA_REGISTRY } from '@/lib/parks';
 
 // A mock of the functions we need to test
-function isCompactSnapshot(item: any): boolean {
-    return typeof item?.t === 'string' && typeof item?.w === 'object';
+interface CompactSnapshot {
+    t: string;
+    w: Record<string, number>;
 }
 
-function expandSnapshot(item: any): any {
+interface HistoricalSnapshot {
+    timestamp: string;
+    parks: {
+        id: string;
+        name: string;
+        liveData: (Pick<Ride, 'id' | 'name' | 'entityType' | 'status'> & {
+            queue: { STANDBY: { waitTime: number } };
+        })[];
+    }[];
+}
+
+function isCompactSnapshot(item: CompactSnapshot | HistoricalSnapshot): item is CompactSnapshot {
+    const candidate = item as Partial<CompactSnapshot>;
+    return typeof candidate?.t === 'string' && typeof candidate?.w === 'object';
+}
+
+function expandSnapshot(item: CompactSnapshot | HistoricalSnapshot): HistoricalSnapshot {
     if (!item) return item;
     if (isCompactSnapshot(item)) {
         return {
@@ -27,9 +45,9 @@ function expandSnapshot(item: any): any {
     return item;
 }
 
-function simulateDownsampling(rawResult: any[], now: number) {
+function simulateDownsampling(rawResult: CompactSnapshot[], now: number) {
     const ONE_DAY = 24 * 60 * 60 * 1000;
-    const downsampled: any[] = [];
+    const downsampled: CompactSnapshot[] = [];
     let lastTime = 0;
     
     for (const item of rawResult) {
@@ -63,8 +81,8 @@ describe('Data Pipeline Integrity & Regressions', () => {
         expect(expanded.timestamp).toBe("2026-05-15T12:00:00Z");
         expect(expanded.parks[0].liveData.length).toBe(2);
         
-        const spaceMountain = expanded.parks[0].liveData.find((r: any) => r.id === "ride-space-mountain");
-        expect(spaceMountain.queue.STANDBY.waitTime).toBe(45);
+        const spaceMountain = expanded.parks[0].liveData.find((r) => r.id === "ride-space-mountain");
+        expect(spaceMountain!.queue.STANDBY.waitTime).toBe(45);
     });
 
     it('should safely downsample history payloads to prevent memory limits', () => {

@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { getLand, getTicketClass, ResortId } from "@/lib/parks";
 
 export default function DiagPage() {
-    const [data, setData] = useState<any>(null);
+    const [data, setData] = useState<{ rides?: { id: string; name: string }[] } | null>(null);
     const [resort, setResort] = useState<ResortId>("DLR");
 
     useEffect(() => {
@@ -38,7 +38,7 @@ export default function DiagPage() {
                 <div>Land Calc</div>
                 <div>Ticket Calc</div>
             </div>
-            {rides.map((r: any) => {
+            {rides.map((r) => {
                 const name = r.name;
                 const land = getLand(name, resort);
                 const ticket = getTicketClass(name, resort);

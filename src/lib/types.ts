@@ -81,3 +81,8 @@ export interface WaitTimeSnapshot {
     timestamp: string;
     parks: ParkLiveData[];
 }
+
+export interface TimelinePoint {
+    time: string;
+    [key: string]: string | number | null;
+}

@@ -13,8 +13,8 @@ export async function GET(request: Request) {
         
         const data = await getWaitTimes(includeHistory, resort);
         return NextResponse.json(data);
-    } catch (error: any) {
+    } catch (error: unknown) {
         logger.error("api:wait-times", "Failed to fetch dashboard wait times", error);
-        return NextResponse.json({ error: 'Failed to fetch wait times', details: error.message }, { status: 500 });
+        return NextResponse.json({ error: 'Failed to fetch wait times', details: error instanceof Error ? error.message : String(error) }, { status: 500 });
     }
 }
