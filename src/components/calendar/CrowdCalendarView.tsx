@@ -28,6 +28,13 @@ export function CrowdCalendarView() {
 
     return (
         <div className="w-full max-w-7xl mx-auto p-4 animate-in fade-in slide-in-from-bottom-4 duration-500">
+            <div className="mb-6 flex items-start gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+                <Info className="h-5 w-5 shrink-0 mt-0.5" aria-hidden="true" />
+                <p className="text-sm">
+                    <strong className="font-bold">DEMO / MOCK DATA:</strong> Crowd levels are for illustration only and are not real predictions.
+                </p>
+            </div>
+
             {/* Header */}
             <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 gap-4 bg-white/50 dark:bg-zinc-900/50 p-6 rounded-3xl border border-white/20 dark:border-white/5 backdrop-blur-xl">
                 <div className="flex items-center gap-3">
