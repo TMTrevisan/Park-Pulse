@@ -2,7 +2,7 @@
 
 import fs from "fs/promises";
 import path from "path";
-import { PARKS, RESORT_PARKS, RIDE_METADATA_REGISTRY } from "@/lib/parks";
+import { RESORT_PARKS, RIDE_METADATA_REGISTRY } from "@/lib/parks";
 import type { ResortId } from "@/lib/parks";
 import { WaitTimeSnapshot, ParkLiveData } from "@/lib/types";
 import { Redis } from "@upstash/redis";
@@ -87,6 +87,32 @@ async function fetchParkData(parkId: string): Promise<ParkLiveData> {
     return response.json();
 }
 
+interface FailedPark {
+    parkId: string;
+    error: string;
+}
+
+function errorMessage(error: unknown): string {
+    return error instanceof Error ? error.message : String(error);
+}
+
+async function fetchResortParks(resort: ResortId) {
+    const parkIds = RESORT_PARKS[resort];
+    const outcomes = await Promise.allSettled(parkIds.map(fetchParkData));
+    const parks: ParkLiveData[] = [];
+    const failedParks: FailedPark[] = [];
+
+    outcomes.forEach((outcome, index) => {
+        if (outcome.status === 'fulfilled') {
+            parks.push(outcome.value);
+        } else {
+            failedParks.push({ parkId: parkIds[index], error: errorMessage(outcome.reason) });
+        }
+    });
+
+    return { parks, failedParks };
+}
+
 const url = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL;
 const token = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN;
 
@@ -159,12 +185,12 @@ export async function getHistory(resort: ResortId = 'DLR'): Promise<WaitTimeSnap
     }
 }
 
-async function saveSnapshot(snapshot: WaitTimeSnapshot, currentHistory: WaitTimeSnapshot[], resort: ResortId) {
+async function saveSnapshot(snapshot: WaitTimeSnapshot, currentHistory: WaitTimeSnapshot[], resort: ResortId): Promise<'saved' | 'skipped'> {
     const lastSnapshot = currentHistory[currentHistory.length - 1];
     const lastTime = lastSnapshot ? new Date(lastSnapshot.timestamp).getTime() : 0;
     const currentTime = new Date(snapshot.timestamp).getTime();
 
-    if (currentTime - lastTime < 60 * 1000) return;
+    if (currentTime - lastTime < 60 * 1000) return 'skipped';
 
     const leanSnapshot: WaitTimeSnapshot = {
         ...snapshot,
@@ -184,6 +210,7 @@ async function saveSnapshot(snapshot: WaitTimeSnapshot, currentHistory: WaitTime
             await redis.ltrim(HISTORY_KEY(resort), -MAX_HISTORY_ITEMS, -1);
         } catch (error) {
             logger.error("data-service:saveSnapshot", "KV Write Error", error);
+            throw error;
         }
     } else {
         try {
@@ -193,53 +220,54 @@ async function saveSnapshot(snapshot: WaitTimeSnapshot, currentHistory: WaitTime
             await fs.writeFile(filePath, JSON.stringify(newHistory, null, 2));
         } catch (error) {
             logger.warn("data-service:saveSnapshot", "FS Write Error", error);
+            throw error;
         }
     }
+    return 'saved';
 }
 
 export async function getWaitTimes(includeHistory: boolean = false, resort: ResortId = 'DLR') {
     const timestamp = new Date().toISOString();
-    const parkIds = RESORT_PARKS[resort];
-
-    const parkDataResults = await Promise.all(
-        parkIds.map(id => fetchParkData(id).catch(() => ({ id, name: 'Unknown', liveData: [] })))
-    );
-
-    const currentSnapshot: WaitTimeSnapshot = {
-        timestamp,
-        parks: parkDataResults as ParkLiveData[],
-    };
+    const { parks, failedParks } = await fetchResortParks(resort);
+    const currentSnapshot: WaitTimeSnapshot = { timestamp, parks };
 
     if (includeHistory) {
         const history = await getHistory(resort);
         return {
             current: currentSnapshot,
-            history: [...history, currentSnapshot]
+            history: [...history, currentSnapshot],
+            failedParks,
         };
     }
 
     return {
         current: currentSnapshot,
-        history: []
+        history: [],
+        failedParks,
     };
 }
 
 export async function fetchAndSaveSnapshot(resort: ResortId = 'DLR') {
     const timestamp = new Date().toISOString();
-    const parkIds = RESORT_PARKS[resort];
+    const { parks, failedParks } = await fetchResortParks(resort);
 
-    const parkDataResults = await Promise.all(
-        parkIds.map(id => fetchParkData(id).catch(() => ({ id, name: 'Unknown', liveData: [] })))
-    );
+    if (parks.length === 0) {
+        return {
+            success: false,
+            timestamp,
+            saved: false,
+            failedParks,
+            error: `Failed to fetch all parks for ${resort} (${failedParks.length} failed)`,
+        };
+    }
 
-    const currentSnapshot: WaitTimeSnapshot = {
-        timestamp,
-        parks: parkDataResults as ParkLiveData[],
-    };
-
-    const history = await getHistory(resort);
-    await saveSnapshot(currentSnapshot, history, resort);
-    return { success: true, timestamp };
+    try {
+        const history = await getHistory(resort);
+        const outcome = await saveSnapshot({ timestamp, parks }, history, resort);
+        return { success: true, timestamp, saved: outcome === 'saved', failedParks };
+    } catch (error: unknown) {
+        return { success: false, timestamp, saved: false, failedParks, error: errorMessage(error) };
+    }
 }
 
 export async function trimHistory(resort: ResortId = 'DLR') {
