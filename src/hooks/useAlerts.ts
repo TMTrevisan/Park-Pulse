@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { Ride } from "@/lib/types";
 
 export interface Alert {
@@ -8,6 +8,9 @@ export interface Alert {
     threshold: number; // Notification trigger if waitTime <= threshold
     rideName: string;
 }
+
+// Minimum time between repeat notifications for the same ride.
+const ALERT_COOLDOWN_MS = 60 * 60 * 1000;
 
 export function useAlerts() {
     const [alerts, setAlerts] = useState<Alert[]>([]);
@@ -68,22 +71,31 @@ export function useAlerts() {
         });
     }, []);
 
+    // Tracks the last observed wait per ride plus the last notification time,
+    // so we only notify on a downward threshold crossing (with cooldown)
+    // instead of on every poll while the wait stays below the threshold.
+    const lastSeenRef = useRef<Record<string, { wait: number | null; lastNotified: number }>>({});
+
     const checkAlerts = useCallback((rides: Ride[]) => {
         if (permission !== "granted") return;
 
+        const now = Date.now();
         rides.forEach(ride => {
             const alertSetting = alerts.find(a => a.rideId === ride.id);
-            if (!alertSetting) return;
-
             const waitTime = ride.queue?.STANDBY?.waitTime ?? null;
-            if (waitTime !== null && waitTime <= alertSetting.threshold) {
-                // Check if we already notified recently? (Simplification: just notify)
-                // In production, we'd store "lastNotified" timestamp to avoid spam.
 
-                // For this MVP, we rely on the user removing the alert or us checking a "lastNotified" state 
-                // but let's just trigger it. To avoid spam loop, maybe we remove it after firing?
-                // Or better: Use a simple debounce/timeout in the component calling this.
+            const prev = lastSeenRef.current[ride.id];
+            lastSeenRef.current[ride.id] = { wait: waitTime, lastNotified: prev?.lastNotified ?? 0 };
 
+            if (!alertSetting) return;
+            if (waitTime === null || waitTime > alertSetting.threshold) return;
+
+            // Notify on first sighting below threshold, or when the wait
+            // crosses back down through the threshold after the cooldown.
+            const crossedDown = prev?.wait === undefined || prev.wait === null || prev.wait > alertSetting.threshold;
+            const cooledDown = now - (prev?.lastNotified ?? 0) >= ALERT_COOLDOWN_MS;
+            if (crossedDown && cooledDown) {
+                lastSeenRef.current[ride.id].lastNotified = now;
                 new Notification(`Wait Time Alert: ${ride.name}`, {
                     body: `${ride.name} is now ${waitTime} minutes! (Target: ${alertSetting.threshold}m)`,
                     icon: '/icon.png' // Optional

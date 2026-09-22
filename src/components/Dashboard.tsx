@@ -21,6 +21,7 @@ export function Dashboard() {
     const [resort, setResort] = useState<ResortId>('DLR');
     const [data, setData] = useState<{ current: WaitTimeSnapshot; history: WaitTimeSnapshot[] } | null>(null);
     const [loading, setLoading] = useState(true);
+    const [fetchError, setFetchError] = useState<string | null>(null);
     const [selectedParkId, setSelectedParkId] = useState(PARKS.DISNEYLAND_PARK);
     const [searchQuery, setSearchQuery] = useState("");
     const [viewMode, setViewMode] = useState<'grid' | 'list' | 'map' | 'rope-drop'>('list');
@@ -37,14 +38,16 @@ export function Dashboard() {
     const { favorites, toggleFavorite } = useFavorites();
     const { alerts, addAlert, removeAlert, checkAlerts } = useAlerts();
 
-    const fetchData = useCallback(async (isInitial = false, currentResort: ResortId = resort) => {
+    const fetchData = useCallback(async (isInitial = false, currentResort: ResortId = resort, signal?: AbortSignal) => {
         if (isInitial) setLoading(true);
         try {
             const url = `/api/wait-times?resort=${currentResort}${isInitial ? '' : '&history=false'}`;
-            const response = await fetch(url);
+            const response = await fetch(url, { signal });
             if (!response.ok) throw new Error('Failed to fetch data');
             const result = await response.json();
+            if (signal?.aborted) return;
 
+            setFetchError(null);
             setData(prev => {
                 if (!prev || isInitial) return result;
                 return {
@@ -53,9 +56,11 @@ export function Dashboard() {
                 };
             });
         } catch (error) {
+            if (error instanceof Error && error.name === 'AbortError') return;
             console.error("Failed to fetch wait times:", error);
+            setFetchError(error instanceof Error ? error.message : "Failed to fetch wait times");
         } finally {
-            if (isInitial) setLoading(false);
+            if (isInitial && !signal?.aborted) setLoading(false);
         }
     }, [resort]);
 
@@ -73,10 +78,14 @@ export function Dashboard() {
     };
 
     useEffect(() => {
-        fetchData(true, resort);
-        const interval = setInterval(() => fetchData(false, resort), REFRESH_INTERVAL);
-        return () => clearInterval(interval);
-    }, [resort]);
+        const controller = new AbortController();
+        fetchData(true, resort, controller.signal);
+        const interval = setInterval(() => fetchData(false, resort, controller.signal), REFRESH_INTERVAL);
+        return () => {
+            controller.abort();
+            clearInterval(interval);
+        };
+    }, [resort, fetchData]);
 
     const currentPark = data?.current.parks.find((p) => p.id === selectedParkId);
 
@@ -220,7 +229,9 @@ export function Dashboard() {
 
     const getParkStats = (parkId: string): ParkStats => {
         const park = data?.current.parks.find(p => p.id === parkId);
-        if (!park?.liveData) return {
+        // Missing OR empty live data means we have no information — never
+        // render it as "Quiet" with a 0-minute average.
+        if (!park?.liveData || park.liveData.length === 0) return {
             averageWait: 0,
             busyness: { label: "Unknown", color: "text-zinc-500", bg: "bg-zinc-500" }
         };
@@ -356,6 +367,11 @@ export function Dashboard() {
                     onResortChange={handleResortChange}
                 />
 
+                {fetchError && (
+                    <div className="mb-4 p-4 rounded-2xl border border-red-200 bg-red-50 text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300 text-sm font-medium" role="alert">
+                        Couldn&apos;t load live wait times: {fetchError}. Showing the last known data, if any.
+                    </div>
+                )}
                 <HeaderToolbar
                     searchQuery={searchQuery}
                     setSearchQuery={setSearchQuery}
