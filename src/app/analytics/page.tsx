@@ -1,13 +1,15 @@
 import type { TimelinePoint } from '@/lib/types';
-import { PARKS } from "@/lib/parks";
 import { getHistory } from "@/lib/data-service";
 import AnalyticsDashboard from "./AnalyticsDashboard";
 
 export const dynamic = 'force-dynamic';
 
-export default async function AnalyticsPage() {
-    // getHistory returns the raw snapshot array containing info for all parks
-    const history = await getHistory();
+export default async function AnalyticsPage({ searchParams }: {
+    searchParams: Promise<{ resort?: string | string[] }>;
+}) {
+    const query = await searchParams;
+    const resort = query.resort === 'WDW' ? 'WDW' : 'DLR';
+    const history = await getHistory(resort);
 
     const timelineData = history.map(snap => {
         const pointData: TimelinePoint = { time: snap.timestamp };
@@ -41,7 +43,7 @@ export default async function AnalyticsPage() {
 
     return (
         <div className="min-h-screen bg-zinc-50 dark:bg-black text-zinc-900 dark:text-zinc-100 selection:bg-purple-500/30">
-            <AnalyticsDashboard data={timelineData} ridesMeta={ridesMeta} />
+            <AnalyticsDashboard key={resort} resort={resort} data={timelineData} ridesMeta={ridesMeta} />
         </div>
     );
 }

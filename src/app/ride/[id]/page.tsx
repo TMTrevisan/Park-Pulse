@@ -5,19 +5,28 @@ import { ChevronLeft, Clock, AlertCircle } from "lucide-react";
 import { WaitTimeTimeline } from "@/components/charts/WaitTimeTimeline";
 import { Metadata } from "next";
 
-export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
+interface RidePageProps {
+    params: Promise<{ id: string }>;
+    searchParams: Promise<{ resort?: string | string[] }>;
+}
+
+export async function generateMetadata({ params, searchParams }: RidePageProps): Promise<Metadata> {
     const { id } = await params;
-    const details = await getRideDetails(id);
+    const query = await searchParams;
+    const resort = query.resort === 'WDW' ? 'WDW' : 'DLR';
+    const details = await getRideDetails(id, resort);
     return {
         title: details ? `${details.name} Wait Times | Park Pulse` : 'Ride Analytics',
     }
 }
 
-export default async function RidePage({ params }: { params: Promise<{ id: string }> }) {
+export default async function RidePage({ params, searchParams }: RidePageProps) {
     const { id } = await params;
+    const query = await searchParams;
+    const resort = query.resort === 'WDW' ? 'WDW' : 'DLR';
     const [details, history] = await Promise.all([
-        getRideDetails(id),
-        getRideHistory(id)
+        getRideDetails(id, resort),
+        getRideHistory(id, resort)
     ]);
 
     if (!details) {

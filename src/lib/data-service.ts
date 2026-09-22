@@ -2,7 +2,7 @@
 
 import fs from "fs/promises";
 import path from "path";
-import { RESORT_PARKS, RIDE_METADATA_REGISTRY } from "@/lib/parks";
+import { PARK_NAMES, RESORT_PARKS, RIDE_METADATA_REGISTRY } from "@/lib/parks";
 import type { ResortId } from "@/lib/parks";
 import { WaitTimeSnapshot, ParkLiveData } from "@/lib/types";
 import { Redis } from "@upstash/redis";
@@ -19,45 +19,62 @@ const MAX_HISTORY_ITEMS = 10080; // 7 days of 1-minute snapshots
 
 interface CompactSnapshot {
     t: string;
+    w: Record<string, Record<string, number>>;
+}
+
+interface LegacyCompactSnapshot {
+    t: string;
     w: Record<string, number>;
 }
 
-function isCompactSnapshot(item: unknown): item is CompactSnapshot {
+function isWaitTimeMap(value: unknown): value is Record<string, number> {
+    return !!value && typeof value === 'object' && !Array.isArray(value)
+        && Object.values(value).every(waitTime => typeof waitTime === 'number');
+}
+
+function isCompactSnapshot(item: unknown): item is CompactSnapshot | LegacyCompactSnapshot {
     if (!item || typeof item !== 'object') return false;
     const record = item as Record<string, unknown>;
-    return typeof record.t === 'string' && typeof record.w === 'object' && record.w !== null;
+    if (typeof record.t !== 'string' || !record.w || typeof record.w !== 'object' || Array.isArray(record.w)) return false;
+    return isWaitTimeMap(record.w) || Object.values(record.w).every(isWaitTimeMap);
 }
 
 function compressSnapshot(snapshot: WaitTimeSnapshot): CompactSnapshot {
     const compact: CompactSnapshot = { t: snapshot.timestamp, w: {} };
     for (const park of snapshot.parks) {
         if (!park.liveData) continue;
+        const waits: Record<string, number> = {};
         for (const ride of park.liveData) {
             if (typeof ride.queue?.STANDBY?.waitTime === 'number') {
-                compact.w[ride.id] = ride.queue.STANDBY.waitTime;
+                waits[ride.id] = ride.queue.STANDBY.waitTime;
             }
         }
+        compact.w[park.id] = waits;
     }
     return compact;
 }
 
 function expandSnapshot(item: unknown): WaitTimeSnapshot {
-    if (!item) return item as WaitTimeSnapshot;
     if (isCompactSnapshot(item)) {
+        const legacy = isWaitTimeMap(item.w);
+        const parks = isWaitTimeMap(item.w) ? { history: item.w } : item.w;
         return {
             timestamp: item.t,
-            parks: [{
-                id: "history",
-                name: "Historical Data",
-                liveData: Object.entries(item.w).map(([id, waitTime]) => ({
+            parks: Object.entries(parks).map(([parkId, waits]) => ({
+                id: parkId,
+                name: legacy ? "Historical Data" : PARK_NAMES[parkId] || "Unknown Park",
+                liveData: Object.entries(waits).map(([id, waitTime]) => ({
                     id,
+                    parkId,
+                    externalId: "",
+                    lastUpdated: item.t,
                     name: RIDE_METADATA_REGISTRY[id] || "Unknown Ride",
                     entityType: "ATTRACTION",
                     status: "OPERATING",
                     queue: { STANDBY: { waitTime } }
                 }))
-            }]
-        } as unknown as WaitTimeSnapshot;
+            }))
+        };
     }
     return item as WaitTimeSnapshot;
 }

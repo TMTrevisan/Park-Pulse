@@ -6,124 +6,89 @@ vi.mock('fs/promises', () => ({
     default: { access: vi.fn(), mkdir: vi.fn(), readFile: vi.fn(), writeFile: vi.fn() },
 }));
 vi.mock('@/lib/logger', () => ({ logger: { error: vi.fn(), warn: vi.fn() } }));
-import type { Ride } from '@/lib/types';
-import { RIDE_METADATA_REGISTRY } from '@/lib/parks';
+const redisMocks = vi.hoisted(() => ({
+    llen: vi.fn(), lrange: vi.fn(), rpush: vi.fn(), ltrim: vi.fn(),
+}));
+vi.mock('@upstash/redis', () => ({
+    Redis: class {
+        llen = redisMocks.llen;
+        lrange = redisMocks.lrange;
+        rpush = redisMocks.rpush;
+        ltrim = redisMocks.ltrim;
+    },
+}));
 
-// A mock of the functions we need to test
-interface CompactSnapshot {
-    t: string;
-    w: Record<string, number>;
-}
-
-interface HistoricalSnapshot {
-    timestamp: string;
-    parks: {
-        id: string;
-        name: string;
-        liveData: (Pick<Ride, 'id' | 'name' | 'entityType' | 'status'> & {
-            queue: { STANDBY: { waitTime: number } };
-        })[];
-    }[];
-}
-
-function isCompactSnapshot(item: CompactSnapshot | HistoricalSnapshot): item is CompactSnapshot {
-    const candidate = item as Partial<CompactSnapshot>;
-    return typeof candidate?.t === 'string' && typeof candidate?.w === 'object';
-}
-
-function expandSnapshot(item: CompactSnapshot | HistoricalSnapshot): HistoricalSnapshot {
-    if (!item) return item;
-    if (isCompactSnapshot(item)) {
-        return {
-            timestamp: item.t,
-            parks: [{
-                id: "history",
-                name: "Historical Data",
-                liveData: Object.entries(item.w).map(([id, waitTime]) => ({
-                    id,
-                    name: RIDE_METADATA_REGISTRY[id] || "Unknown Ride",
-                    entityType: "ATTRACTION",
-                    status: "OPERATING",
-                    queue: { STANDBY: { waitTime } }
-                }))
-            }]
-        };
-    }
-    return item;
-}
-
-function simulateDownsampling(rawResult: CompactSnapshot[], now: number) {
-    const ONE_DAY = 24 * 60 * 60 * 1000;
-    const downsampled: CompactSnapshot[] = [];
-    let lastTime = 0;
-    
-    for (const item of rawResult) {
-        if (isCompactSnapshot(item)) {
-            const time = new Date(item.t).getTime();
-            const age = now - time;
-            const requiredGap = age < ONE_DAY ? 15 * 60 * 1000 : 60 * 60 * 1000;
-            
-            if (time - lastTime >= requiredGap) {
-                downsampled.push(item);
-                lastTime = time;
-            }
-        }
-    }
-    return downsampled.map(expandSnapshot);
-}
-
-describe('Data Pipeline Integrity & Regressions', () => {
-    
-    it('should correctly expand a compact snapshot into a full WaitTimeSnapshot', () => {
-        const compact = {
-            t: "2026-05-15T12:00:00Z",
-            w: {
-                "ride-space-mountain": 45,
-                "ride-pirates": 15
-            }
-        };
-
-        const expanded = expandSnapshot(compact);
-        
-        expect(expanded.timestamp).toBe("2026-05-15T12:00:00Z");
-        expect(expanded.parks[0].liveData.length).toBe(2);
-        
-        const spaceMountain = expanded.parks[0].liveData.find((r) => r.id === "ride-space-mountain");
-        expect(spaceMountain!.queue.STANDBY.waitTime).toBe(45);
+describe('Compact history', () => {
+    beforeEach(() => {
+        vi.resetModules();
+        vi.resetAllMocks();
+        vi.stubEnv('UPSTASH_REDIS_REST_URL', 'https://redis.example.com');
+        vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', 'test');
+        redisMocks.llen.mockResolvedValue(1);
     });
 
-    it('should safely downsample history payloads to prevent memory limits', () => {
-        const now = new Date("2026-05-15T12:00:00Z").getTime();
-        const rawResult = [];
-        
-        // Generate 1 data point per minute for the last 48 hours (2880 points)
-        for (let i = 2880; i >= 0; i--) {
-            const time = new Date(now - i * 60 * 1000).toISOString();
-            rawResult.push({ t: time, w: { "test-ride": 10 } });
-        }
-
-        const downsampled = simulateDownsampling(rawResult, now);
-
-        // Within 24 hours: 15-min intervals (24 * 60 / 15 = 96 points)
-        // Older than 24 hours: 60-min intervals (24 * 60 / 60 = 24 points)
-        // Total should be roughly 120 points, far less than 2880.
-        expect(downsampled.length).toBeLessThan(130);
-        expect(downsampled.length).toBeGreaterThan(110);
-        
-        // Verify format
-        expect(downsampled[0].parks[0].liveData[0].queue.STANDBY.waitTime).toBe(10);
+    afterEach(() => {
+        vi.unstubAllEnvs();
+        vi.unstubAllGlobals();
     });
 
-    it('should fall back to Unknown Ride for unregistered ride IDs safely', () => {
-        const compact = {
-            t: "2026-05-15T12:00:00Z",
-            w: { "ride-does-not-exist-99": 100 }
-        };
-        const expanded = expandSnapshot(compact);
-        expect(expanded.parks[0].liveData[0].name).toBe("Unknown Ride");
+    it('expands real park IDs and names, including unknown parks and zero waits', async () => {
+        const parkId = RESORT_PARKS.WDW[0];
+        redisMocks.lrange.mockResolvedValue([{
+            t: new Date().toISOString(),
+            w: { [parkId]: { ride1: 0 }, unknown: { ride2: 45 } },
+        }]);
+        const { getHistory } = await import('@/lib/data-service');
+        const history = await getHistory('WDW');
+        expect(redisMocks.lrange).toHaveBeenCalledWith('wait_times_history_wdw', 0, 1999);
+        expect(history[0].parks).toMatchObject([
+            { id: parkId, name: 'Magic Kingdom', liveData: [{ id: 'ride1', parkId, queue: { STANDBY: { waitTime: 0 } } }] },
+            { id: 'unknown', name: 'Unknown Park', liveData: [{ id: 'ride2', name: 'Unknown Ride', queue: { STANDBY: { waitTime: 45 } } }] },
+        ]);
+    });
+
+    it('preserves legacy synthetic history parks', async () => {
+        redisMocks.lrange.mockResolvedValue([{ t: new Date().toISOString(), w: { ride1: 15 } }]);
+        const { getHistory } = await import('@/lib/data-service');
+        expect((await getHistory())[0].parks).toMatchObject([
+            { id: 'history', name: 'Historical Data', liveData: [{ id: 'ride1', queue: { STANDBY: { waitTime: 15 } } }] },
+        ]);
+    });
+
+    it('downsamples history through the production reader', async () => {
+        const now = Date.now();
+        const snapshots = Array.from({ length: 2881 }, (_, i) => ({
+            t: new Date(now - (2880 - i) * 60000).toISOString(),
+            w: { ride1: 10 },
+        }));
+        redisMocks.llen.mockResolvedValue(snapshots.length);
+        redisMocks.lrange.mockImplementation(async (_key: string, start: number, end: number) => snapshots.slice(start, end + 1));
+        const { getHistory } = await import('@/lib/data-service');
+        const history = await getHistory();
+        expect(history.length).toBeGreaterThan(110);
+        expect(history.length).toBeLessThan(130);
+    });
+
+    it('stores waits grouped by park and reads them back with their identities', async () => {
+        redisMocks.llen.mockResolvedValue(0);
+        vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+            const id = input.split('/').at(-2);
+            return new Response(JSON.stringify({
+                id, name: 'Park', liveData: [
+                    { id: 'ride1', queue: { STANDBY: { waitTime: 0 } } },
+                    { id: 'closed-ride' },
+                ],
+            }));
+        }));
+        const { fetchAndSaveSnapshot, getHistory } = await import('@/lib/data-service');
+        expect(await fetchAndSaveSnapshot('WDW')).toMatchObject({ success: true, saved: true });
+        const compact = redisMocks.rpush.mock.calls[0][1];
+        expect(compact.w).toEqual(Object.fromEntries(RESORT_PARKS.WDW.map(id => [id, { ride1: 0 }])));
+        redisMocks.llen.mockResolvedValue(1);
+        redisMocks.lrange.mockResolvedValue([compact]);
+        expect((await getHistory('WDW'))[0].parks.map(park => park.id)).toEqual(RESORT_PARKS.WDW);
     });
 });
-
 
 describe('Snapshot ingestion outcomes', () => {
     const fetchMock = vi.fn<typeof fetch>();

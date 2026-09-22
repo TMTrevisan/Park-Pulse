@@ -3,17 +3,18 @@
 import type { TimelinePoint } from '@/lib/types';
 import { useState, useMemo } from "react";
 import Link from "next/link";
-import { ChevronLeft, Search, X, Activity } from "lucide-react";
-import { PARKS, getLand } from "@/lib/parks";
+import { ChevronLeft, Search, Activity } from "lucide-react";
+import { PARK_NAMES, RESORT_PARKS, type ResortId } from "@/lib/parks";
 import { ComparativeTimeline } from "@/components/analytics/ComparativeTimeline";
 import { cn } from "@/lib/utils";
 
 interface AnalyticsDashboardProps {
+    resort: ResortId;
     data: TimelinePoint[];
     ridesMeta: Record<string, { name: string, parkId: string }>;
 }
 
-export default function AnalyticsDashboard({ data, ridesMeta }: AnalyticsDashboardProps) {
+export default function AnalyticsDashboard({ data, ridesMeta, resort }: AnalyticsDashboardProps) {
     const [searchQuery, setSearchQuery] = useState("");
     const [selectedRides, setSelectedRides] = useState<string[]>([]);
     const [parkFilter, setParkFilter] = useState<string>("ALL");
@@ -73,25 +74,22 @@ export default function AnalyticsDashboard({ data, ridesMeta }: AnalyticsDashboa
                 {/* Left Sidebar - Ride Selection */}
                 <div className="w-full lg:w-80 flex flex-col bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 shadow-sm overflow-hidden flex-shrink-0">
                     <div className="p-4 border-b border-zinc-200 dark:border-zinc-800 space-y-3">
-                        <div className="flex bg-zinc-100 dark:bg-zinc-800 p-1 rounded-lg">
+                        <div className="flex flex-wrap gap-1 bg-zinc-100 dark:bg-zinc-800 p-1 rounded-lg">
                             <button 
                                 onClick={() => setParkFilter("ALL")}
                                 className={cn("flex-1 text-xs font-bold py-1.5 rounded-md transition-all", parkFilter === "ALL" ? "bg-white shadow-sm dark:bg-zinc-700 text-zinc-900 dark:text-white" : "text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300")}
                             >
                                 All Parks
                             </button>
-                            <button 
-                                onClick={() => setParkFilter(PARKS.DISNEYLAND_PARK)}
-                                className={cn("flex-1 text-xs font-bold py-1.5 rounded-md transition-all", parkFilter === PARKS.DISNEYLAND_PARK ? "bg-white shadow-sm dark:bg-zinc-700 text-zinc-900 dark:text-white" : "text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300")}
-                            >
-                                Disneyland
-                            </button>
-                            <button 
-                                onClick={() => setParkFilter(PARKS.DISNEY_CALIFORNIA_ADVENTURE)}
-                                className={cn("flex-1 text-xs font-bold py-1.5 rounded-md transition-all", parkFilter === PARKS.DISNEY_CALIFORNIA_ADVENTURE ? "bg-white shadow-sm dark:bg-zinc-700 text-zinc-900 dark:text-white" : "text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300")}
-                            >
-                                DCA
-                            </button>
+                            {RESORT_PARKS[resort].map(parkId => (
+                                <button
+                                    key={parkId}
+                                    onClick={() => setParkFilter(parkId)}
+                                    className={cn("flex-1 text-xs font-bold py-1.5 px-2 rounded-md transition-all", parkFilter === parkId ? "bg-white shadow-sm dark:bg-zinc-700 text-zinc-900 dark:text-white" : "text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300")}
+                                >
+                                    {PARK_NAMES[parkId] || "Unknown Park"}
+                                </button>
+                            ))}
                         </div>
                         <div className="relative">
                             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-400" />
