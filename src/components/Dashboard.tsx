@@ -86,6 +86,40 @@ export function Dashboard() {
         return Array.from(lands).sort();
     }, [currentPark, resort]);
 
+    const getHighOfDay = useCallback((ride: Ride) => {
+        let max = 0;
+
+        // 1. Try real-time API forecast for today
+        const today = new Date().toDateString();
+        const todayForecasts = ride.forecast?.filter(f => new Date(f.time).toDateString() === today) || [];
+        if (todayForecasts.length > 0) {
+            max = Math.max(...todayForecasts.map(f => f.waitTime));
+        }
+
+        // 2. Fallback: Check historical snapshots from the data.history state
+        if (data?.history && data.history.length > 0) {
+            const snapshots = data.history;
+            for (const snapshot of snapshots) {
+                // Check all parks in the snapshot for this ride
+                for (const park of snapshot.parks) {
+                    const matchedRide = park.liveData.find(r => r.id === ride.id);
+                    const wait = matchedRide?.queue?.STANDBY?.waitTime;
+                    if (typeof wait === 'number' && wait > max) {
+                        max = wait;
+                    }
+                }
+            }
+        }
+
+        // 3. Final check against current wait time
+        const currentWait = ride.queue?.STANDBY?.waitTime;
+        if (typeof currentWait === 'number' && currentWait > max) {
+            max = currentWait;
+        }
+
+        return max;
+    }, [data]);
+
     const rides = useMemo(() => {
         const sourceRides = viewMode === 'map'
             ? (data?.current.parks.flatMap(p => p.liveData) || [])
@@ -156,7 +190,7 @@ export function Dashboard() {
         });
 
     }, [currentPark, data, viewMode, searchQuery, sortField, sortDirection, favorites,
-        ticketFilter, statusFilter, landFilter, waitTimeFilter]);
+        ticketFilter, statusFilter, landFilter, waitTimeFilter, getHighOfDay]);
 
     useEffect(() => {
         if (rides.length > 0) checkAlerts(rides);
@@ -183,40 +217,6 @@ export function Dashboard() {
             setSortDirection('desc');
         }
     };
-
-    const getHighOfDay = useCallback((ride: Ride) => {
-        let max = 0;
-
-        // 1. Try real-time API forecast for today
-        const today = new Date().toDateString();
-        const todayForecasts = ride.forecast?.filter(f => new Date(f.time).toDateString() === today) || [];
-        if (todayForecasts.length > 0) {
-            max = Math.max(...todayForecasts.map(f => f.waitTime));
-        }
-
-        // 2. Fallback: Check historical snapshots from the data.history state
-        if (data?.history && data.history.length > 0) {
-            const snapshots = data.history;
-            for (const snapshot of snapshots) {
-                // Check all parks in the snapshot for this ride
-                for (const park of snapshot.parks) {
-                    const matchedRide = park.liveData.find(r => r.id === ride.id);
-                    const wait = matchedRide?.queue?.STANDBY?.waitTime;
-                    if (typeof wait === 'number' && wait > max) {
-                        max = wait;
-                    }
-                }
-            }
-        }
-
-        // 3. Final check against current wait time
-        const currentWait = ride.queue?.STANDBY?.waitTime;
-        if (typeof currentWait === 'number' && currentWait > max) {
-            max = currentWait;
-        }
-
-        return max;
-    }, [data]);
 
     const getParkStats = (parkId: string): ParkStats => {
         const park = data?.current.parks.find(p => p.id === parkId);
