@@ -106,7 +106,7 @@ export function WaitTimeTimeline({ data, currentWait, isOperating }: WaitTimeTim
                                 tick={{ fontSize: 12, fill: '#71717a' }}
                                 dx={-10}
                             />
-                            {stats?.avg && (
+                            {stats !== null && (
                                 <ReferenceLine y={stats.avg} stroke="#f59e0b" strokeDasharray="3 3" label={{ position: 'insideTopLeft', value: 'AVG', fill: '#f59e0b', fontSize: 10, fontWeight: 'bold' }} />
                             )}
                             <Tooltip 

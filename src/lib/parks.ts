@@ -2,6 +2,20 @@ import RIDE_COORDS_DATA from './ride-coords.json';
 
 export type ResortId = 'DLR' | 'WDW';
 
+export const RESORT_TIMEZONES: Record<ResortId, string> = {
+    DLR: 'America/Los_Angeles',
+    WDW: 'America/New_York',
+};
+
+export function getParkLocalDayKey(date: Date | string | number, resort: ResortId): string {
+    return new Intl.DateTimeFormat('en-CA', {
+        timeZone: RESORT_TIMEZONES[resort],
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+    }).format(new Date(date));
+}
+
 // ─── Resort Definitions ──────────────────────────────────────────────────────
 
 export const RESORTS: Record<ResortId, { name: string; shortName: string; parks: string[] }> = {
@@ -49,7 +63,7 @@ export const PARK_NAMES: Record<string, string> = {
 
 // ─── Ride Metadata Registry (Mapping ID to Name) ───────────────────────────
 
-type RideCoordEntry = { name: string };
+type RideCoordEntry = { name: string; lat: number; lng: number };
 type RideCoordsRegistry = Record<string, RideCoordEntry>;
 
 const rideCoordsImport = RIDE_COORDS_DATA as unknown as RideCoordsRegistry & { default?: RideCoordsRegistry };
@@ -59,25 +73,6 @@ export const RIDE_METADATA_REGISTRY: Record<string, string> = Object.entries(raw
     (acc, [id, data]) => ({ ...acc, [id]: data.name }),
     {}
 );
-
-// ─── Land Centroids for Map Navigation ───────────────────────────────────────
-
-export const LAND_CENTROIDS: Record<string, { lat: number; lng: number; zoom: number }> = {
-    'Main Street, U.S.A.': { lat: 28.4173, lng: -81.5812, zoom: 17.5 },
-    'Adventureland': { lat: 28.4182, lng: -81.5840, zoom: 17.5 },
-    'Frontierland': { lat: 28.4195, lng: -81.5835, zoom: 17.5 },
-    'Liberty Square': { lat: 28.4200, lng: -81.5825, zoom: 17.5 },
-    'Fantasyland': { lat: 28.4215, lng: -81.5810, zoom: 17.2 },
-    'Tomorrowland': { lat: 28.4185, lng: -81.5785, zoom: 17.2 },
-    'World Celebration': { lat: 28.3750, lng: -81.5490, zoom: 17.0 },
-    'World Nature': { lat: 28.3750, lng: -81.5510, zoom: 17.0 },
-    'World Discovery': { lat: 28.3750, lng: -81.5470, zoom: 17.0 },
-    'World Showcase': { lat: 28.3690, lng: -81.5490, zoom: 16.0 },
-    'Galaxy\'s Edge': { lat: 28.3550, lng: -81.5620, zoom: 17.5 },
-    'Toy Story Land': { lat: 28.3565, lng: -81.5605, zoom: 17.5 },
-    'Pandora': { lat: 28.3560, lng: -81.5920, zoom: 17.5 },
-    'New Orleans Square': { lat: 33.8110, lng: -117.9220, zoom: 18.0 },
-};
 
 // ─── Massive Land Mapping (Fuzzy Support) ────────────────────────────────────
 
@@ -428,6 +423,34 @@ export function getLand(rideName: string, resort: ResortId, rideId?: string): st
 
     return resortKey === 'DLR' ? 'Disneyland Resort Area' : 'Walt Disney World Area';
 }
+
+
+// ─── Land Centroids for Map Navigation ───────────────────────────────────────
+
+export const LAND_CENTROIDS: Record<ResortId, Record<string, { lat: number; lng: number; zoom: number }>> = (() => {
+    const totals: Record<ResortId, Record<string, { lat: number; lng: number; count: number }>> = { DLR: {}, WDW: {} };
+    const centroids: Record<ResortId, Record<string, { lat: number; lng: number; zoom: number }>> = { DLR: {}, WDW: {} };
+
+    for (const [id, { name, lat, lng }] of Object.entries(rawCoords)) {
+        const resort: ResortId = lat > 30 ? 'DLR' : 'WDW';
+        const land = getLand(name, resort, id);
+        const total = totals[resort][land] ??= { lat: 0, lng: 0, count: 0 };
+        total.lat += lat;
+        total.lng += lng;
+        total.count += 1;
+    }
+
+    for (const resort of ['DLR', 'WDW'] as const) {
+        for (const [land, total] of Object.entries(totals[resort])) {
+            centroids[resort][land] = {
+                lat: total.lat / total.count,
+                lng: total.lng / total.count,
+                zoom: 17.3,
+            };
+        }
+    }
+    return centroids;
+})();
 
 
 export function getTicketClass(rideName: string, resort: ResortId, rideId?: string): string {

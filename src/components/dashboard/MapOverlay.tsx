@@ -125,8 +125,8 @@ export default function MapOverlay({ rides, selectedParkId, resort, activeLand }
 
   // 2. Fly to specific land when activeLand changes
   useEffect(() => {
-    if (activeLand && activeLand !== 'All' && LAND_CENTROIDS[activeLand]) {
-      const centroid = LAND_CENTROIDS[activeLand];
+    const centroid = activeLand ? LAND_CENTROIDS[resort]?.[activeLand] : undefined;
+    if (activeLand && activeLand !== 'All' && centroid) {
       mapRef.current?.flyTo({
         center: [centroid.lng, centroid.lat],
         zoom: centroid.zoom,
@@ -144,7 +144,7 @@ export default function MapOverlay({ rides, selectedParkId, resort, activeLand }
           });
        }
     }
-  }, [activeLand, selectedParkId]);
+  }, [activeLand, selectedParkId, resort]);
 
   const [mapStyle, setMapStyle] = useState<'streets-v12' | 'satellite-streets-v12'>('streets-v12');
   const [hoveredRide, setHoveredRide] = useState<Ride | null>(null);

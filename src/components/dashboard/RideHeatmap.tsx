@@ -1,10 +1,10 @@
 "use client";
 
-import { useMemo, useReducer, useEffect } from 'react';
+import { Fragment, useMemo, useReducer, useEffect } from 'react';
 import { WaitTimeSnapshot } from '@/lib/types';
-import { format, eachDayOfInterval, subDays } from 'date-fns';
+import { format, parseISO } from 'date-fns';
 import { cn } from '@/lib/utils';
-import { ResortId } from '@/lib/parks';
+import { ResortId, getParkLocalDayKey, RESORT_TIMEZONES } from '@/lib/parks';
 
 interface RideHeatmapProps {
     rideId: string;
@@ -13,16 +13,15 @@ interface RideHeatmapProps {
 }
 
 export function RideHeatmap({ rideId, history, resort = 'DLR' }: RideHeatmapProps) {
-    const [mounted, markMounted] = useReducer(() => true, false);
-    useEffect(() => markMounted(), []);
+    const [now, markMounted] = useReducer((_: number | null, timestamp: number) => timestamp, null);
+    useEffect(() => markMounted(Date.now()), []);
 
-    const tz = resort === 'WDW' ? 'America/New_York' : 'America/Los_Angeles';
+    const tz = RESORT_TIMEZONES[resort];
 
     const days = useMemo(() => {
-        const end = new Date();
-        const start = subDays(end, 6);
-        return eachDayOfInterval({ start, end });
-    }, []);
+        if (now === null) return [];
+        return Array.from({ length: 7 }, (_, index) => getParkLocalDayKey(now - (6 - index) * 86400000, resort));
+    }, [now, resort]);
 
     const hours = Array.from({ length: 15 }, (_, i) => i + 8); // 8 AM to 10 PM
 
@@ -32,9 +31,7 @@ export function RideHeatmap({ rideId, history, resort = 'DLR' }: RideHeatmapProp
         const dateFormatter = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' });
         const hourFormatter = new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: 'numeric', hourCycle: 'h23' });
 
-        days.forEach(day => {
-            // Using local format for initialization since `days` is generated based on current time
-            const dateStr = format(day, 'yyyy-MM-dd');
+        days.forEach(dateStr => {
             grid[dateStr] = {};
             hours.forEach(hour => {
                 grid[dateStr][hour] = [];
@@ -81,7 +78,7 @@ export function RideHeatmap({ rideId, history, resort = 'DLR' }: RideHeatmapProp
         return "bg-rose-100 text-rose-700 dark:bg-rose-900/40 dark:text-rose-300";
     };
 
-    if (!mounted) {
+    if (now === null) {
         return <div className="mt-6 h-64 w-full animate-pulse bg-zinc-100 dark:bg-zinc-800/50 rounded-xl"></div>;
     }
 
@@ -97,20 +94,20 @@ export function RideHeatmap({ rideId, history, resort = 'DLR' }: RideHeatmapProp
                         {/* Header */}
                         <div></div>
                         {days.map(day => (
-                            <div key={day.toISOString()} className="text-[10px] font-bold text-gray-400 uppercase text-center">
-                                {format(day, 'EEE')}
-                                <div className="text-gray-600 dark:text-gray-300">{format(day, 'MMM d')}</div>
+                            <div key={day} className="text-[10px] font-bold text-gray-400 uppercase text-center">
+                                {format(parseISO(day), 'EEE')}
+                                <div className="text-gray-600 dark:text-gray-300">{format(parseISO(day), 'MMM d')}</div>
                             </div>
                         ))}
 
                         {/* Rows */}
                         {hours.map(hour => (
-                            <>
+                            <Fragment key={hour}>
                                 <div key={`hour-${hour}`} className="text-[10px] font-medium text-gray-500 flex items-center justify-end pr-2">
                                     {format(new Date().setHours(hour), 'ha')}
                                 </div>
                                 {days.map(day => {
-                                    const dateStr = format(day, 'yyyy-MM-dd');
+                                    const dateStr = day;
                                     const wait = data[dateStr]?.[hour];
                                     return (
                                         <div
@@ -131,7 +128,7 @@ export function RideHeatmap({ rideId, history, resort = 'DLR' }: RideHeatmapProp
                                         </div>
                                     );
                                 })}
-                            </>
+                            </Fragment>
                         ))}
                     </div>
                 </div>

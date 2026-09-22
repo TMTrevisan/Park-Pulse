@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useMemo, useCallback } from "react";
 import { WaitTimeSnapshot, Ride } from "@/lib/types";
-import { PARKS, RESORT_PARKS, getTicketClass, getLand, getDefaultParkForResort } from "@/lib/parks";
+import { PARKS, RESORT_PARKS, getTicketClass, getLand, getDefaultParkForResort, getParkLocalDayKey } from "@/lib/parks";
 import type { ResortId } from "@/lib/parks";
 import { HeaderToolbar } from "./dashboard/HeaderToolbar";
 import { RideGrid } from "./dashboard/RideGrid";
@@ -90,15 +90,15 @@ export function Dashboard() {
         let max = 0;
 
         // 1. Try real-time API forecast for today
-        const today = new Date().toDateString();
-        const todayForecasts = ride.forecast?.filter(f => new Date(f.time).toDateString() === today) || [];
+        const today = getParkLocalDayKey(new Date(), resort);
+        const todayForecasts = ride.forecast?.filter(f => getParkLocalDayKey(f.time, resort) === today) || [];
         if (todayForecasts.length > 0) {
             max = Math.max(...todayForecasts.map(f => f.waitTime));
         }
 
         // 2. Fallback: Check historical snapshots from the data.history state
         if (data?.history && data.history.length > 0) {
-            const snapshots = data.history;
+            const snapshots = data.history.filter(snapshot => getParkLocalDayKey(snapshot.timestamp, resort) === today);
             for (const snapshot of snapshots) {
                 // Check all parks in the snapshot for this ride
                 for (const park of snapshot.parks) {
@@ -118,7 +118,7 @@ export function Dashboard() {
         }
 
         return max;
-    }, [data]);
+    }, [data, resort]);
 
     const rides = useMemo(() => {
         const sourceRides = viewMode === 'map'
