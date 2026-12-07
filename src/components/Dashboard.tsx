@@ -79,6 +79,7 @@ export function Dashboard() {
 
     useEffect(() => {
         const controller = new AbortController();
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- This data-fetch effect sets loading before awaiting the response.
         fetchData(true, resort, controller.signal);
         const interval = setInterval(() => fetchData(false, resort, controller.signal), REFRESH_INTERVAL);
         return () => {

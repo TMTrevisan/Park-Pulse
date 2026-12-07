@@ -11,7 +11,7 @@ export function useFavorites() {
         const saved = localStorage.getItem("disney-parks-favorites");
         if (saved) {
             try {
-                // eslint-disable-next-line react-hooks/exhaustive-deps
+                // eslint-disable-next-line react-hooks/set-state-in-effect -- Read localStorage after mount to avoid a hydration mismatch.
                 setFavorites(JSON.parse(saved));
             } catch (e) {
                 console.error("Failed to parse favorites", e);

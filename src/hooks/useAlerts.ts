@@ -21,7 +21,7 @@ export function useAlerts() {
         const stored = localStorage.getItem("disney-alerts");
         if (stored) {
             try {
-                // eslint-disable-next-line react-hooks/exhaustive-deps
+                // eslint-disable-next-line react-hooks/set-state-in-effect -- Read localStorage after mount to avoid a hydration mismatch.
                 setAlerts(JSON.parse(stored));
             } catch (e) {
                 console.error("Failed to parse alerts", e);

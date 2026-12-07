@@ -75,14 +75,14 @@ export function WaitTimeChart({ rideId, ride, history, resort = 'DLR' }: WaitTim
                         dataKey="time"
                         type="number"
                         domain={['dataMin', 'dataMax']}
-                        tickFormatter={(time) => format(new Date(time), "h a")}
+                        tickFormatter={(time) => format(new Date(time as number), "h a")}
                         stroke="#888"
                         fontSize={12}
                         minTickGap={30}
                     />
                     <YAxis stroke="#888" fontSize={12} label={{ value: 'Min', angle: -90, position: 'insideLeft' }} />
                     <Tooltip
-                        labelFormatter={(time) => format(new Date(time), "h:mm a")}
+                        labelFormatter={(time) => format(new Date(time as number), "h:mm a")}
                         contentStyle={{ backgroundColor: "#1f2937", borderColor: "#374151", borderRadius: "8px", color: "#f3f4f6" }}
                         itemStyle={{ color: "#60a5fa" }}
                     />

@@ -10,8 +10,8 @@ export async function GET(request: Request) {
     }
 
     try {
-        const result = await trimHistory();
-        return NextResponse.json({ success: true, result });
+        const [DLR, WDW] = await Promise.all([trimHistory('DLR'), trimHistory('WDW')]);
+        return NextResponse.json({ success: true, DLR, WDW });
     } catch (error: unknown) {
         return NextResponse.json({ success: false, error: error instanceof Error ? error.message : String(error) }, { status: 500 });
     }

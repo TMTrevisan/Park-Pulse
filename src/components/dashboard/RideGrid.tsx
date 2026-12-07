@@ -55,6 +55,7 @@ export function RideGrid({
                             <div className="relative">
                                 <RideCard
                                     ride={ride}
+                                    resort={resort}
                                     isFavorite={favorites.includes(ride.id)}
                                     toggleFavorite={toggleFavorite}
                                     hasAlert={hasAlert}
