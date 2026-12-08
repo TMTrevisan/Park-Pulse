@@ -1,8 +1,6 @@
-"use server";
-
 import fs from "fs/promises";
 import path from "path";
-import { PARK_NAMES, RESORT_PARKS, RIDE_METADATA_REGISTRY } from "@/lib/parks";
+import { getParkLocalDayKey, PARK_NAMES, RESORT_PARKS, RIDE_METADATA_REGISTRY } from "@/lib/parks";
 import type { ResortId } from "@/lib/parks";
 import { WaitTimeSnapshot, ParkLiveData } from "@/lib/types";
 import { Redis } from "@upstash/redis";
@@ -15,7 +13,53 @@ const DATA_FILE_PATH = (resort: ResortId) =>
     );
 
 const HISTORY_KEY = (resort: ResortId) => `wait_times_history_${resort.toLowerCase()}`;
+const CROWD_DAILY_KEY = (resort: ResortId) => `crowd_daily_${resort.toLowerCase()}`;
 const MAX_HISTORY_ITEMS = 10080; // 7 days of 1-minute snapshots
+
+interface DailyCrowdAggregate {
+    avgWait: number;
+    peakAvg: number;
+    samples: number;
+}
+
+export function computeDailyCrowdAggregates(
+    history: WaitTimeSnapshot[],
+    resort: ResortId,
+): Record<string, DailyCrowdAggregate> {
+    const days = new Map<string, { total: number; peak: number; samples: number }>();
+    for (const snapshot of history) {
+        let totalWait = 0;
+        let rideCount = 0;
+        for (const park of snapshot.parks) {
+            for (const ride of park.liveData ?? []) {
+                const waitTime = ride.queue?.STANDBY?.waitTime;
+                if (ride.entityType === 'ATTRACTION' && ride.status === 'OPERATING'
+                    && typeof waitTime === 'number' && Number.isFinite(waitTime)) {
+                    totalWait += waitTime;
+                    rideCount++;
+                }
+            }
+        }
+        if (rideCount === 0) continue;
+
+        const date = getParkLocalDayKey(snapshot.timestamp, resort);
+        const snapshotAvg = totalWait / rideCount;
+        const day = days.get(date);
+        if (day) {
+            day.total += snapshotAvg;
+            day.peak = Math.max(day.peak, snapshotAvg);
+            day.samples++;
+        } else {
+            days.set(date, { total: snapshotAvg, peak: snapshotAvg, samples: 1 });
+        }
+    }
+
+    return Object.fromEntries(Array.from(days, ([date, day]) => [date, {
+        avgWait: Math.round(day.total / day.samples * 10) / 10,
+        peakAvg: Math.round(day.peak * 10) / 10,
+        samples: day.samples,
+    }]));
+}
 
 interface CompactSnapshot {
     t: string;
@@ -200,6 +244,27 @@ export async function getHistory(resort: ResortId = 'DLR'): Promise<WaitTimeSnap
             return [];
         }
     }
+}
+
+export async function rollupCrowdAggregates(resort: ResortId) {
+    if (!redis) return { stored: 0 };
+
+    const days = Object.entries(computeDailyCrowdAggregates(await getHistory(resort), resort));
+    if (days.length > 0) {
+        await redis.hset(CROWD_DAILY_KEY(resort), Object.fromEntries(
+            days.map(([date, aggregate]) => [date, JSON.stringify(aggregate)]),
+        ));
+    }
+    return { stored: days.length };
+}
+
+export async function getCrowdCalendarDays(resort: ResortId) {
+    const [persisted, history] = await Promise.all([
+        redis?.hgetall<Record<string, DailyCrowdAggregate>>(CROWD_DAILY_KEY(resort)),
+        getHistory(resort),
+    ]);
+    const days = { ...persisted, ...computeDailyCrowdAggregates(history, resort) };
+    return Object.keys(days).sort().map(date => ({ date, ...days[date] }));
 }
 
 async function saveSnapshot(snapshot: WaitTimeSnapshot, currentHistory: WaitTimeSnapshot[], resort: ResortId): Promise<'saved' | 'skipped'> {

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import fs from 'fs/promises';
 import { RESORT_PARKS } from '@/lib/parks';
+import type { Ride, WaitTimeSnapshot } from '@/lib/types';
 
 vi.mock('fs/promises', () => ({
     default: { access: vi.fn(), mkdir: vi.fn(), readFile: vi.fn(), writeFile: vi.fn() },
@@ -8,6 +9,7 @@ vi.mock('fs/promises', () => ({
 vi.mock('@/lib/logger', () => ({ logger: { error: vi.fn(), warn: vi.fn() } }));
 const redisMocks = vi.hoisted(() => ({
     llen: vi.fn(), lrange: vi.fn(), rpush: vi.fn(), ltrim: vi.fn(),
+    hgetall: vi.fn(), hset: vi.fn(),
 }));
 vi.mock('@upstash/redis', () => ({
     Redis: class {
@@ -15,6 +17,8 @@ vi.mock('@upstash/redis', () => ({
         lrange = redisMocks.lrange;
         rpush = redisMocks.rpush;
         ltrim = redisMocks.ltrim;
+        hgetall = redisMocks.hgetall;
+        hset = redisMocks.hset;
     },
 }));
 
@@ -87,6 +91,80 @@ describe('Compact history', () => {
         redisMocks.llen.mockResolvedValue(1);
         redisMocks.lrange.mockResolvedValue([compact]);
         expect((await getHistory('WDW'))[0].parks.map(park => park.id)).toEqual(RESORT_PARKS.WDW);
+    });
+
+    it('writes JSON aggregates and returns fresh days over stored days in date order', async () => {
+        redisMocks.lrange.mockResolvedValue([{ t: '2026-06-03T16:00:00Z', w: { ride1: 10, ride2: 25 } }]);
+        redisMocks.hgetall.mockResolvedValue({
+            '2026-06-03': { avgWait: 30, peakAvg: 30, samples: 1 },
+            '2026-06-02': { avgWait: 40, peakAvg: 50, samples: 4 },
+        });
+        redisMocks.hset.mockResolvedValue(0); // Redis counts new fields, including zero for an update.
+
+        const { rollupCrowdAggregates, getCrowdCalendarDays } = await import('@/lib/data-service');
+        const fresh = { avgWait: 17.5, peakAvg: 17.5, samples: 1 };
+        expect(await rollupCrowdAggregates('DLR')).toEqual({ stored: 1 });
+        expect(redisMocks.hset).toHaveBeenCalledWith('crowd_daily_dlr', { '2026-06-03': JSON.stringify(fresh) });
+
+        expect(await getCrowdCalendarDays('DLR')).toEqual([
+            { date: '2026-06-02', avgWait: 40, peakAvg: 50, samples: 4 },
+            { date: '2026-06-03', ...fresh },
+        ]);
+        expect(redisMocks.hgetall).toHaveBeenCalledWith('crowd_daily_dlr');
+    });
+});
+
+describe('Daily crowd aggregation', () => {
+    function ride(waitTime?: number, overrides: Partial<Ride> = {}): Ride {
+        return {
+            id: 'ride',
+            name: 'Test Ride',
+            parkId: 'park',
+            externalId: '',
+            lastUpdated: '2026-06-01T06:00:00Z',
+            entityType: 'ATTRACTION',
+            status: 'OPERATING',
+            queue: waitTime === undefined ? undefined : { STANDBY: { waitTime } },
+            ...overrides,
+        };
+    }
+
+    function snapshot(timestamp: string, ...parks: Ride[][]): WaitTimeSnapshot {
+        return {
+            timestamp,
+            parks: parks.map((liveData, index) => ({ id: String(index), name: 'Test Park', liveData })),
+        };
+    }
+
+    it('groups by resort-local day and weights each snapshot equally across parks', async () => {
+        const { computeDailyCrowdAggregates } = await import('@/lib/data-service');
+        const history = [
+            snapshot('2026-06-02T06:30:00Z', [ride(0), ride(10)], [ride(21)]),
+            snapshot('2026-06-02T06:55:00Z', [ride(30)]),
+            snapshot('2026-06-02T07:05:00Z', [ride(12), ride(13), ride(13)]),
+        ];
+
+        expect(computeDailyCrowdAggregates(history, 'DLR')).toEqual({
+            '2026-06-01': { avgWait: 20.2, peakAvg: 30, samples: 2 },
+            '2026-06-02': { avgWait: 12.7, peakAvg: 12.7, samples: 1 },
+        });
+        expect(computeDailyCrowdAggregates(history, 'WDW')).toEqual({
+            '2026-06-02': { avgWait: 17.7, peakAvg: 30, samples: 3 },
+        });
+    });
+
+    it('skips ineligible waits and snapshots with no qualifying attractions', async () => {
+        const { computeDailyCrowdAggregates } = await import('@/lib/data-service');
+        const excluded = [ride(60, { status: 'CLOSED' }), ride(90, { entityType: 'SHOW' }), ride(), ride(NaN)];
+        const history = [
+            snapshot('2026-06-01T16:00:00Z', [ride(0), ...excluded]),
+            snapshot('2026-06-01T17:00:00Z', excluded),
+            snapshot('2026-06-02T16:00:00Z', []),
+        ];
+
+        expect(computeDailyCrowdAggregates(history, 'DLR')).toEqual({
+            '2026-06-01': { avgWait: 0, peakAvg: 0, samples: 1 },
+        });
     });
 });
 
