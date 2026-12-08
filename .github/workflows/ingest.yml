@@ -1,0 +1,24 @@
+# The endpoint records one wait-time snapshot for both resorts.
+# GitHub disables scheduled workflows in public repos after 60 days of repo inactivity.
+name: Park Pulse ingestion
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ingest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: park-pulse-ingest
+      cancel-in-progress: false
+    steps:
+      - name: Record wait-time snapshot
+        run: |
+          status=$(curl -sS -f --max-time 120 -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" https://park-pulse-zeta.vercel.app/api/cron/save --output /dev/null --write-out '%{http_code}') || exit $?
+          case "$status" in
+            2[0-9][0-9]) ;;
+            *) echo "Ingestion returned HTTP $status" >&2; exit 1 ;;
+          esac
